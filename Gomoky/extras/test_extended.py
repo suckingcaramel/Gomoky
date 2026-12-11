@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import gomoku
-from gomoku import CIRCLE, CROSS, EMPTY, NEXT_STONE, Desk, Move
+from gomoku import O, X, E, NEXT_STONE, Desk, Move
 from extras import colors, computer_player, extended_game
 
 
@@ -23,21 +23,21 @@ WINNING_TRIPLES_3X3 = ((0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7),
 
 def positions_with_center_cross():
     """Все поля 3×3 с обязательным центральным крестиком в порядке строк."""
-    for outside_center in product((EMPTY, CROSS, CIRCLE), repeat=8):
-        yield outside_center[:4] + (CROSS,) + outside_center[4:]
+    for outside_center in product((E, X, O), repeat=8):
+        yield outside_center[:4] + (X,) + outside_center[4:]
 
 
 class ComputerPlayerTests(unittest.TestCase):
     def test_tactical_choice_on_every_small_position(self):
         for cells in positions_with_center_cross():
             field = [list(cells[i:i + 3]) for i in (0, 3, 6)]
-            empty = {i for i, cell in enumerate(cells) if cell == EMPTY}
-            winning_cells = {CROSS: set(), CIRCLE: set()}
+            empty = {i for i, cell in enumerate(cells) if cell == E}
+            winning_cells = {X: set(), O: set()}
             for triple in WINNING_TRIPLES_3X3:
                 values = [cells[i] for i in triple]
                 for stone in NEXT_STONE:
-                    if values.count(stone) == 2 and EMPTY in values:
-                        winning_cells[stone].add(triple[values.index(EMPTY)])
+                    if values.count(stone) == 2 and E in values:
+                        winning_cells[stone].add(triple[values.index(E)])
             for stone in NEXT_STONE:
                 move = computer_player.get_best_move(field, 3, stone)
                 allowed = winning_cells[stone] or winning_cells[NEXT_STONE[stone]] or empty
@@ -48,26 +48,26 @@ class ComputerPlayerTests(unittest.TestCase):
     def test_win_before_block_for_each_color_and_width(self):
         for width in (3, 4, 5):
             for stone in NEXT_STONE:
-                field = [[EMPTY] * 7 for _ in range(7)]
+                field = [[E] * 7 for _ in range(7)]
                 for i in range(width - 1):
                     field[i][6 - i] = stone
                     field[6][i] = NEXT_STONE[stone]
                 with patch.object(computer_player, "DEFENSE_FACTOR", 1.0):
                     self.assertEqual(computer_player.get_best_move(field, width, stone), (width - 1, 7 - width))
-                field[0][6] = EMPTY
+                field[0][6] = E
                 with patch.object(computer_player, "DEFENSE_FACTOR", 0.0):
                     self.assertEqual(computer_player.get_best_move(field, width, stone), (6, width - 1))
 
     def test_defense_factor_and_unmodified_position(self):
-        field = [[EMPTY] * 9 for _ in range(9)]
-        field[2][1:3] = [CROSS] * 2
-        field[6][4:7] = [CIRCLE] * 3
+        field = [[E] * 9 for _ in range(9)]
+        field[2][1:3] = [X] * 2
+        field[6][4:7] = [O] * 3
         before = [row.copy() for row in field]
         for weight, row in ((0.0, 2), (1.0, 6)):
             with patch.object(computer_player, "DEFENSE_FACTOR", weight):
-                r, c = computer_player.get_best_move(field, 5, CROSS)
+                r, c = computer_player.get_best_move(field, 5, X)
                 self.assertEqual(r, row)
-                self.assertEqual(field[r][c], EMPTY)
+                self.assertEqual(field[r][c], E)
         self.assertEqual(field, before)
 
     def test_line_scores_and_single_gap(self):
@@ -77,20 +77,20 @@ class ComputerPlayerTests(unittest.TestCase):
             ("XXX····", 3, 500), ("·XXX···", 4, 10000),
             ("XXXX···", 4, 1000000), ("OX·XO··", 2, 0),
         ]:
-            field = [list(cells)] + [[EMPTY] * 7 for _ in range(6)]
-            self.assertEqual(computer_player.evaluate_line(field, 5, 0, col, 0, 1, CROSS)[1], expected)
+            field = [list(cells)] + [[E] * 7 for _ in range(6)]
+            self.assertEqual(computer_player.evaluate_line(field, 5, 0, col, 0, 1, X)[1], expected)
         field[0] = list("·X··XX·")
-        self.assertGreater(computer_player.evaluate_line(field, 5, 0, 2, 0, 1, CROSS)[1], 10)
+        self.assertGreater(computer_player.evaluate_line(field, 5, 0, 2, 0, 1, X)[1], 10)
 
     def test_full_and_empty(self):
-        self.assertIsNone(computer_player.get_best_move([[CROSS] * 5 for _ in range(5)], 5, CIRCLE))
-        self.assertEqual(computer_player.get_best_move([[EMPTY] * 5 for _ in range(5)], 5, CROSS), (2, 2))
+        self.assertIsNone(computer_player.get_best_move([[X] * 5 for _ in range(5)], 5, O))
+        self.assertEqual(computer_player.get_best_move([[E] * 5 for _ in range(5)], 5, X), (2, 2))
 
     def test_stronger_block_of_two_immediate_threats(self):
-        field = [[EMPTY] * 9 for _ in range(9)]
-        field[4][2:6] = [CIRCLE] * 4
-        field[2][6] = field[3][6] = CROSS
-        self.assertEqual(computer_player.get_best_move(field, 5, CROSS), (4, 6))
+        field = [[E] * 9 for _ in range(9)]
+        field[4][2:6] = [O] * 4
+        field[2][6] = field[3][6] = X
+        self.assertEqual(computer_player.get_best_move(field, 5, X), (4, 6))
 
     def test_benchmark_measures_real_search(self):
         real_search = computer_player.get_best_move
@@ -99,7 +99,7 @@ class ComputerPlayerTests(unittest.TestCase):
 
         def timed_search(field, width, stone):
             nonlocal elapsed
-            counts.append(sum(row.count(EMPTY) for row in field))
+            counts.append(sum(row.count(E) for row in field))
             elapsed += len(counts) / 1000
             return real_search(field, width, stone)
 
@@ -117,7 +117,7 @@ class ComputerPlayerTests(unittest.TestCase):
                 self.assertEqual(len(set(counts)), 3)
 
     def test_slow_benchmark_can_return_or_continue(self):
-        for choices, expected in ((["2", "2", "1"], None), (["2", "1", "1"], CROSS)):
+        for choices, expected in ((["2", "2", "1"], None), (["2", "1", "1"], X)):
             output = io.StringIO()
             with patch.object(computer_player, "benchmark", return_value=(999, 1100)), redirect_stdout(output):
                 with patch("builtins.input", side_effect=choices):
@@ -131,7 +131,7 @@ class ComputerPlayerTests(unittest.TestCase):
             with self.subTest(maximum=maximum), redirect_stdout(io.StringIO()) as output:
                 with patch.object(computer_player, "benchmark", return_value=(10, maximum)):
                     with patch("builtins.input", side_effect=["2", "2"]):
-                        self.assertEqual(computer_player.choose_mode(5, 4), CIRCLE)
+                        self.assertEqual(computer_player.choose_mode(5, 4), O)
                 self.assertIn(f"Оценка: {expected}.", output.getvalue())
 
 
@@ -141,10 +141,10 @@ class WinTests(unittest.TestCase):
         for cells in positions_with_center_cross():
             desk.field = [list(cells[i:i + 3]) for i in (0, 3, 6)]
             wins = {tuple(Move(*divmod(i, 3), cells[i]) for i in triple)
-                    for triple in WINNING_TRIPLES_3X3 if cells[triple[0]] != EMPTY and len({cells[i] for i in triple}) == 1}
+                    for triple in WINNING_TRIPLES_3X3 if cells[triple[0]] != E and len({cells[i] for i in triple}) == 1}
             self.assertIn(tuple(desk.find_win_line()), wins or {()}, cells)
             for i, cell in enumerate(cells):
-                if cell != EMPTY:
+                if cell != E:
                     last = Move(*divmod(i, 3), cell)
                     self.assertIn(tuple(desk.find_win_line(last)),
                                   {line for line in wins if last in line} or {()}, (cells, last))
@@ -155,9 +155,9 @@ class DeskTests(unittest.TestCase):
         desk = Desk()
         self.assertEqual((desk.S, desk.W), (15, 5))
         self.assertEqual([len(row) for row in desk.field], [15] * 15)
-        self.assertEqual(sum(row.count(CROSS) for row in desk.field), 1)
-        self.assertEqual(desk.field[7][7], CROSS)
-        self.assertEqual(desk.memory, [Move(7, 7, CROSS)])
+        self.assertEqual(sum(row.count(X) for row in desk.field), 1)
+        self.assertEqual(desk.field[7][7], X)
+        self.assertEqual(desk.memory, [Move(7, 7, X)])
 
     def test_turn_including_forced_moves(self):
         desk = Desk()
@@ -165,29 +165,29 @@ class DeskTests(unittest.TestCase):
             desk.move(coord, stone)
         self.assertEqual([m.stone for m in desk.memory], list("XOXXO"))
         self.assertEqual([desk.field[r][0] for r in range(4)], list("OXXO"))
-        self.assertEqual(NEXT_STONE[desk.memory[-1].stone], CROSS)
+        self.assertEqual(NEXT_STONE[desk.memory[-1].stone], X)
 
     def test_invalid_moves_are_atomic(self):
         desk = Desk(5, 4)
-        for coord, stone in [("C3", None), ("f1", CROSS), ("a6", CIRCLE), ("A0", None),
+        for coord, stone in [("C3", None), ("f1", X), ("a6", O), ("A0", None),
                              ("AA2", None), ("B2", "XX"), ("A1", ""), ("2B", None)]:
             with self.subTest(coord=coord, stone=stone), self.assertRaises(ValueError):
                 desk.move(coord, stone)
-            self.assertEqual(desk.memory, [Move(2, 2, CROSS)])
-            self.assertEqual(sum(row.count(CROSS) for row in desk.field), 1)
-            self.assertEqual(NEXT_STONE[desk.memory[-1].stone], CIRCLE)
+            self.assertEqual(desk.memory, [Move(2, 2, X)])
+            self.assertEqual(sum(row.count(X) for row in desk.field), 1)
+            self.assertEqual(NEXT_STONE[desk.memory[-1].stone], O)
 
     def test_undo_one_and_many(self):
         desk = Desk(3, 3)
         for coord in ("a1", "a2", "a3"):
             desk.move(coord)
         desk.undo()
-        self.assertEqual(desk.memory[-1], Move(1, 0, CROSS))
-        self.assertEqual(NEXT_STONE[desk.memory[-1].stone], CIRCLE)
+        self.assertEqual(desk.memory[-1], Move(1, 0, X))
+        self.assertEqual(NEXT_STONE[desk.memory[-1].stone], O)
         desk.undo(2)
-        self.assertEqual(desk.memory, [Move(1, 1, CROSS)])
+        self.assertEqual(desk.memory, [Move(1, 1, X)])
         self.assertEqual(desk.field, [list("···"), list("·X·"), list("···")])
-        self.assertEqual(NEXT_STONE[desk.memory[-1].stone], CIRCLE)
+        self.assertEqual(NEXT_STONE[desk.memory[-1].stone], O)
 
     def test_undo_limits(self):
         desk = Desk(3, 3)
@@ -197,16 +197,16 @@ class DeskTests(unittest.TestCase):
             with self.subTest(count=count), self.assertRaises(ValueError):
                 desk.undo(count)
         desk.undo(1000)
-        self.assertEqual(desk.memory, [Move(1, 1, CROSS)])
+        self.assertEqual(desk.memory, [Move(1, 1, X)])
         self.assertEqual(desk.field, [list("···"), list("·X·"), list("···")])
 
     def test_win_reported_once_and_undo_does_not_search(self):
         desk = Desk(5, 3)
         for coord in ("a1", "a2", "a3"):
-            desk.move(coord, CROSS)
+            desk.move(coord, X)
         self.assertEqual(desk.messages, ["Победа A1 A2 A3"])
         desk.messages.clear()
-        desk.move("e5", CIRCLE)
+        desk.move("e5", O)
         self.assertEqual(desk.messages, [])
         with patch.object(desk, "find_win_line", side_effect=AssertionError):
             desk.undo(2)
@@ -229,6 +229,25 @@ class DeskTests(unittest.TestCase):
         for coord in ("a1", "y25", "a25", "y1", "m13"):
             self.assertEqual(desk.to_player_coordinates(*desk.to_internal_coordinates(coord)), coord.upper())
 
+    def test_move_commands_check_the_whole_coordinate_and_stone(self):
+        desk = Desk(5, 4)
+        self.assertEqual(desk.to_internal_coordinates("Z26"), (25, 25))
+        for command in ("x099", "b2abc", "Z1", "A6", "B2 X O", "B2 E"):
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                gomoku.execute(desk, command)
+            self.assertEqual(desk.memory, [Move(2, 2, X)])
+        gomoku.execute(desk, "b2 o")
+        gomoku.execute(desk, "- ١")
+        self.assertEqual(desk.memory, [Move(2, 2, X)])
+
+    def test_full_board_message_is_queued_only_on_the_last_move(self):
+        desk = Desk(3, 3)
+        for coord in ("a1", "b1", "c1", "a2", "c2", "a3", "b3"):
+            desk.move(coord)
+            self.assertNotIn(gomoku.FULL_BOARD, desk.messages)
+        desk.move("c3")
+        self.assertEqual(desk.messages.count(gomoku.FULL_BOARD), 1)
+
     def test_color_only_changes_cell_display(self):
         desk = Desk(3, 3)
         desk.move("A1")
@@ -240,7 +259,7 @@ class DeskTests(unittest.TestCase):
             extended_game.show_board(desk, colors.format_cell)
         pattern = r"\x1b\[(90|31|37)m([·XO])\x1b\[0m"
         codes = re.findall(pattern, colored.getvalue())
-        self.assertEqual(sorted(codes), sorted([("90", EMPTY)] * 7 + [("31", CROSS), ("37", CIRCLE)]))
+        self.assertEqual(sorted(codes), sorted([("90", E)] * 7 + [("31", X), ("37", O)]))
         self.assertEqual(re.sub(pattern, r"\2", colored.getvalue()), plain.getvalue())
 
 
@@ -262,26 +281,22 @@ class FileTests(unittest.TestCase):
         self.assertEqual(loaded.messages, ["Победа A1 A2 A3"])
         self.assertTrue(all(isinstance(m, Move) for m in loaded.memory))
         raw = json.loads(self.path.read_text(encoding="utf-8"))
-        self.assertEqual(raw, {"S": 5, "W": 3, "next_stone": CROSS, "field": self.desk.field,
+        self.assertEqual(raw, {"version": gomoku.SAVE_VERSION, "S": 5, "W": 3, "field": self.desk.field,
                                "memory": [list(move) for move in self.desk.memory]})
         loaded.undo(2)
         self.assertFalse(loaded.find_win_line())
 
-    def test_corrupt_saves_leave_position_intact(self):
-        original = self.path.read_text(encoding="utf-8")
+    def test_unversioned_and_incompatible_saves_leave_position_intact(self):
+        original = json.loads(self.path.read_text(encoding="utf-8"))
         expected = deepcopy(vars(self.desk))
-        invalid_field = deepcopy(self.desk.field)
-        invalid_field[2][2] = True
-        for key, value in [("field", []), ("field", invalid_field), ("memory", []),
-                           ("memory", [[0, 0, CROSS]]), ("memory", [[2, 2, CROSS], [2, 2, CIRCLE]]),
-                           ("memory", [[2, 2, CROSS], [-1, 3, CROSS]]),
-                           ("memory", [[2, 2, CROSS], [False, 1, CIRCLE]]),
-                           ("W", 6), ("next_stone", CIRCLE)]:
-            with self.subTest(key=key, value=value):
-                data = json.loads(original)
-                data[key] = value
+        for version in (None, True, gomoku.SAVE_VERSION + 1):
+            with self.subTest(version=version):
+                data = {**original, "version": version}
+                if version is None:
+                    del data["version"]
                 self.path.write_text(json.dumps(data), encoding="utf-8")
-                with patch.object(gomoku, "SAVE_DIR", self.folder), self.assertRaises(ValueError):
+                with patch.object(gomoku, "SAVE_DIR", self.folder), \
+                     self.assertRaisesRegex(ValueError, "Несовместимая версия"):
                     gomoku.execute(self.desk, "l Партия")
                 self.assertEqual(vars(self.desk), expected)
 
@@ -293,6 +308,9 @@ class FileTests(unittest.TestCase):
 
     def test_save_names_are_listed_verbatim(self):
         with patch.object(gomoku, "SAVE_DIR", self.folder):
+            (self.folder / "Старый.json").write_text("{}", encoding="utf-8")
+            (self.folder / "Повреждённый.json").write_text("{", encoding="utf-8")
+            (self.folder / "Папка.json").mkdir()
             for name in ("Игра на двоих", "вариант.json", "ход.2"):
                 gomoku.execute(self.desk, "s " + name)
                 self.assertEqual(gomoku.execute(self.desk, "l " + name).memory, self.desk.memory)
@@ -377,13 +395,13 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn("Поле заполнено", text)
         loaded = Desk.load(self.autosave)
         self.assertEqual(loaded.memory[:-1], desk.memory[:-2])
-        self.assertIn(loaded.memory[-1], [Move(2, 1, CIRCLE), Move(2, 2, CIRCLE)])
-        self.assertEqual(NEXT_STONE[loaded.memory[-1].stone], CROSS)
+        self.assertIn(loaded.memory[-1], [Move(2, 1, O), Move(2, 2, O)])
+        self.assertEqual(NEXT_STONE[loaded.memory[-1].stone], X)
 
     def test_computer_sessions(self):
         for color, stone, commands in [
-            ("1", CROSS, ["a1", "=", "a1", "?", "m", "1", "q"]),
-            ("2", CIRCLE, ["=", "?", "m", "1", "q"]),
+            ("1", X, ["a1", "=", "a1", "?", "m", "1", "q"]),
+            ("2", O, ["=", "?", "m", "1", "q"]),
         ]:
             text = self.play(["-s", "3", "-w", "3"], commands, mode=("2", color))
             self.assertEqual(len(re.findall(rf"Компьютер: [A-C][1-3] {stone}", text)), 2)
@@ -420,7 +438,7 @@ class ConsoleTests(unittest.TestCase):
         text = self.play(["-s", "3", "-w", "3"], ["a1", "c3", "-2", "sq"])
         final_board = "  A B C\n3 · · · 3\n2 · X · 2\n1 · · · 1\n  A B C\n"
         self.assertTrue(text.endswith("Последний ход B2 X. Ход O > \n" + final_board))
-        self.assertEqual(Desk.load(self.autosave).memory, [Move(1, 1, CROSS)])
+        self.assertEqual(Desk.load(self.autosave).memory, [Move(1, 1, X)])
 
     def test_autosave_consumed_once(self):
         self.play(["-s", "3", "-w", "3"], ["a1", "s обычная", "sq"])

@@ -3,10 +3,13 @@ import re
 import sys
 
 
-COLORS = {"·": 90, "X": 31, "O": 37}
+from gomoku import O, X, E
+
+
+COLORS = {E: 90, X: 31, O: 37}
 HELP = """c        включить или выключить цвет (латинская c, затем Enter)
 p        показать настройки палитры. Пример: p X #FF8800 или p . серый
-         для цветного старта: python gomoku.py --color"""
+         для цветного старта: python -m extras.extended_game --color"""
 STANDARD = {
     "чёрный": (30, (0, 0, 0)), "красный": (31, (205, 0, 0)),
     "зелёный": (32, (0, 205, 0)), "жёлтый": (33, (205, 205, 0)),
@@ -19,7 +22,7 @@ PALETTE_HELP = ("Введите p X #FF8800, p O синий или p . серы�
 
 
 def set_color(palette, target, value):
-    target = "·" if target == "." else target.upper()
+    target = E if target == "." else target.upper()
     if target not in COLORS:
         raise ValueError("Выберите X, O или точку для пустой клетки.")
     if value.lower() in STANDARD:

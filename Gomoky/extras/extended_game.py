@@ -12,24 +12,22 @@ def show_board(desk, formatter):
     if formatter is str:
         desk.show()
         return
-    print(desk.header)
+    print(desk.HEADER)
     for n in range(desk.S, 0, -1):
         line = " ".join(formatter(cell) for cell in desk.field[n - 1])
-        print(f"{n:>{desk.margin}} {line} {n}")
-    print(desk.header)
+        print(f"{n:>{desk.MARGIN}} {line} {n}")
+    print(desk.HEADER)
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(description="Гомоку с компьютерным соперником")
-    parser.add_argument("-s", type=int, default=gomoku.DEFAULT_SIZE, help=gomoku.SIZE_HELP)
-    parser.add_argument("-w", type=int, default=gomoku.DEFAULT_WIDTH, help=gomoku.WIDTH_HELP)
+    parser.add_argument("-s", type=gomoku.parse_size, default=gomoku.DEFAULT_SIZE, help=gomoku.SIZE_HELP)
+    parser.add_argument("-w", type=gomoku.parse_width, default=gomoku.DEFAULT_WIDTH, help=gomoku.WIDTH_HELP)
     parser.add_argument("--color", action="store_true", help="включить цвет камней")
     args = parser.parse_args(argv)
-    try:
-        gomoku.validate_rules(args.s, args.w)
-    except ValueError as error:
-        parser.error(str(error))
+    if args.w > args.s:
+        parser.error(gomoku.WIDTH_EXCEEDS_SIZE)
     gomoku.SAVE_DIR.mkdir(exist_ok=True)
     desk = gomoku.Desk.load(size=args.s, width=args.w, restore=all(arg == "--color" for arg in argv))
     palette = colors.COLORS.copy()
@@ -44,9 +42,7 @@ def main(argv=None):
             desk.messages.clear()
             row, col, stone = desk.memory[-1]
             next_stone = gomoku.NEXT_STONE[stone]
-            if len(desk.memory) == desk.S ** 2:
-                print(gomoku.FULL_BOARD)
-            elif computer == next_stone:
+            if computer == next_stone and len(desk.memory) < desk.S ** 2:
                 position = computer_player.get_best_move(desk.field, desk.W, computer)
                 coord = desk.to_player_coordinates(*position)
                 desk.move(coord)
@@ -67,7 +63,7 @@ def main(argv=None):
                     elif command in ("?", "="):
                         updated.messages[-1] = HELP
                     desk = updated
-            except gomoku.SAVE_ERRORS as error:
+            except Exception as error:
                 desk.messages.append(f"Ошибка: {error}")
     except EOFError:
         return
