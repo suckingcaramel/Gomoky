@@ -1,7 +1,7 @@
 from random import Random
 from time import perf_counter
 
-from gomoku import CIRCLE, CROSS, DIRECTIONS, EMPTY, NEXT_STONE
+from gomoku import DIRECTIONS, read_input
 
 
 DEFENSE_FACTOR = 0.5
@@ -21,7 +21,7 @@ HELP = """m        выбрать режим: 1 — вдвоём, 2 — прот
 
 
 def get_possible_moves(field):
-    return [(r, c) for r, row in enumerate(field) for c, cell in enumerate(row) if cell == EMPTY]
+    return [(r, c) for r, row in enumerate(field) for c, cell in enumerate(row) if cell == 0]
 
 
 def _side(field, width, row, col, dr, dc, stone):
@@ -32,7 +32,7 @@ def _side(field, width, row, col, dr, dc, stone):
         if not (0 <= r < size and 0 <= c < size):
             break
         cell = field[r][c]
-        if cell not in (EMPTY, stone):
+        if cell and cell != stone:
             break
         capacity += 1
         if cell == stone:
@@ -78,7 +78,7 @@ def get_best_move(field, width, stone):
     def priority(move):
         row, col = move
         wins, attack = evaluate_move(field, width, row, col, stone)
-        blocks, defense = evaluate_move(field, width, row, col, NEXT_STONE[stone])
+        blocks, defense = evaluate_move(field, width, row, col, 3 - stone)
         score = attack * (1 - DEFENSE_FACTOR) + defense * DEFENSE_FACTOR
         distance = abs(row - center) + abs(col - center)
         return wins, blocks, score, -distance
@@ -91,14 +91,12 @@ def benchmark(size, width):
     times = []
     started = perf_counter()
     for density in BENCHMARK_DENSITIES:
-        field = [[EMPTY] * size for _ in range(size)]
-        stone = CROSS
-        for index in rng.sample(range(size * size), int(size * size * density)):
-            field[index // size][index % size] = stone
-            stone = NEXT_STONE[stone]
+        field = [[0] * size for _ in range(size)]
+        for i, index in enumerate(rng.sample(range(size * size), int(size * size * density))):
+            field[index // size][index % size] = 1 + i % 2
         for _ in range(BENCHMARK_REPEATS):
             start = perf_counter()
-            get_best_move(field, width, CROSS)
+            get_best_move(field, width, 1)
             times.append((perf_counter() - start) * 1000)
             if perf_counter() - started >= BENCHMARK_BUDGET:
                 return sum(times) / len(times), max(times)
@@ -107,7 +105,7 @@ def benchmark(size, width):
 
 def _choice(prompt):
     while True:
-        answer = input(prompt).strip()
+        answer = read_input(prompt)
         if answer in ("1", "2"):
             return answer
         print("Введите 1 или 2.")
@@ -128,5 +126,5 @@ def choose_mode(size, width):
         if maximum > acceptable:
             if _choice("Ход может занять больше секунды. 1 — продолжить, 2 — назад > ") == "2":
                 continue
-        return CROSS if _choice("Компьютер: 1 — красные (X), 2 — белые (O) > ") == "1" else CIRCLE
+        return "X" if _choice("Компьютер: 1 — красные (X), 2 — белые (O) > ") == "1" else "O"
     return None
