@@ -1,5 +1,7 @@
 import json
 import re
+from base64 import b32decode, b32encode
+from functools import lru_cache
 from pathlib import Path
 from string import ascii_uppercase
 from typing import NamedTuple
@@ -16,7 +18,8 @@ COORDINATE = re.compile(rf"[{COLUMNS}][1-9]\d*", re.I | re.ASCII)
 DIRECTIONS = ((0, 1), (1, 0), (1, 1), (1, -1))
 SAVE_DIR = Path(__file__).with_name("saves")
 AUTOSAVE = Path(__file__).with_name("autosave.json")
-SAVE_VERSION = 1
+SAVE_VERSION = 2
+PLAIN_NAME_VERSION = 1
 SIZE_HELP = f"нечётный размер поля от {MIN_SIZE} до {MAX_SIZE} (по умолчанию {DEFAULT_SIZE})"
 WIDTH_HELP = f"длина цепочки от {MIN_WIDTH} до {MAX_WIDTH} (по умолчанию {DEFAULT_WIDTH})"
 WIDTH_EXCEEDS_SIZE = "Длина цепочки не может превышать размер поля."
@@ -43,6 +46,7 @@ class Move(NamedTuple):
         return Move(*record)
 
 
+@lru_cache(maxsize=4096)
 def winning_run_start(cells, width):
     """Индекс начала первой непрерывной серии из width камней одного цвета."""
     previous, length = E, 0
@@ -56,22 +60,24 @@ def winning_run_start(cells, width):
 
 def parse_size(value):
     size = int(value) if isinstance(value, str) else value
-    if type(size) is not int or size not in SIZES:
+    if size not in SIZES:
         raise ValueError(f"Требуется {SIZE_HELP}.")
     return size
 
 
-def parse_width(value):
+def parse_width(value, size=DEFAULT_SIZE):
     width = int(value) if isinstance(value, str) else value
-    if type(width) is not int or width not in WIDTHS:
+    if width not in WIDTHS:
         raise ValueError(f"Требуется {WIDTH_HELP}.")
+    if width > size:
+        raise ValueError(WIDTH_EXCEEDS_SIZE)
     return width
 
 
 def read_save(path):
     data = json.loads(path.read_text(encoding="utf-8"))
     version = data.get("version") if isinstance(data, dict) else None
-    if type(version) is not int or version != SAVE_VERSION:
+    if isinstance(version, bool) or version not in (PLAIN_NAME_VERSION, SAVE_VERSION):
         raise ValueError("Несовместимая версия сохранения.")
     return data
 
@@ -79,17 +85,19 @@ def read_save(path):
 def available_saves():
     for path in SAVE_DIR.glob("*.json"):
         try:
-            read_save(path)
+            data = read_save(path)
+            if data["version"] == PLAIN_NAME_VERSION:
+                yield path.stem
+            else:
+                yield b32decode(path.stem).decode("utf-8")
         except (OSError, ValueError, RecursionError):
             continue
-        yield path.stem
 
 
 class Desk:
     def __init__(self, size=DEFAULT_SIZE, width=DEFAULT_WIDTH):
-        self.S, self.W = parse_size(size), parse_width(width)
-        if self.W > self.S:
-            raise ValueError(WIDTH_EXCEEDS_SIZE)
+        self.S = parse_size(size)
+        self.W = parse_width(width, self.S)
         self.MARGIN = len(str(self.S))
         self.COLUMNS = COLUMNS[:self.S]
         self.HEADER = " " * (self.MARGIN + 1) + " ".join(self.COLUMNS)
@@ -125,11 +133,11 @@ class Desk:
         row, col = self.to_internal_coordinates(coord)
         if not self.inside(row, col):
             raise ValueError("Клетка за пределами поля.")
+        if self.field[row][col] != E:
+            raise ValueError("Клетка уже занята.")
         stone = NEXT_STONE[self.memory[-1].stone] if stone is None else stone.upper()
         if stone not in NEXT_STONE:
             raise ValueError(f"Камень должен быть {X} или {O}.")
-        if self.field[row][col] != E:
-            raise ValueError("Клетка уже занята.")
         self.field[row][col] = stone
         self.memory.append(Move(row, col, stone))
         self.report_win(self.find_win_line(self.memory[-1]))
@@ -139,33 +147,20 @@ class Desk:
     def undo(self, count=1):
         if count < 1:
             raise ValueError("Укажите положительное число ходов.")
-        for _ in range(min(count, len(self.memory) - 1)):
-            row, col, _ = self.memory.pop()
+        keep = max(1, len(self.memory) - count)
+        for row, col, _ in self.memory[keep:]:
             self.field[row][col] = E
+        del self.memory[keep:]
 
-    def find_win_line(self, last=None):
-        """С последним ходом проверяем только четыре прямые через него, иначе — от краёв поля."""
+    def find_win_line(self, last):
+        """Любые W клеток подряд на отрезке из 2W−1 включают центральный ход."""
+        offsets = range(1 - self.W, self.W)
         for dr, dc in DIRECTIONS:
-            if last is None:
-                starts = ((r, c) for r in range(self.S) for c in range(self.S)
-                          if not self.inside(r - dr, c - dc))
-            else:
-                r, c, stone = last
-                # Ищем начало отрезка длины W, который может включать новый камень.
-                for _ in range(self.W - 1):
-                    if not self.inside(r - dr, c - dc) or self.field[r - dr][c - dc] != stone:
-                        break
-                    r, c = r - dr, c - dc
-                starts = [(r, c)]
-            for row, col in starts:
-                length = self.S if last is None else self.W
-                cells = (self.field[row + i * dr][col + i * dc] for i in range(length)
-                         if self.inside(row + i * dr, col + i * dc))
-                start = winning_run_start(cells, self.W)
-                if start is not None:
-                    stone = self.field[row + start * dr][col + start * dc]
-                    return [Move(row + i * dr, col + i * dc, stone)
-                            for i in range(start, start + self.W)]
+            positions = [(last.row + i * dr, last.col + i * dc) for i in offsets]
+            cells = "".join(self.field[r][c] if self.inside(r, c) else E for r, c in positions)
+            start = winning_run_start(cells, self.W)
+            if start is not None:
+                return [Move(r, c, last.stone) for r, c in positions[start:start + self.W]]
         return []
 
     def report_win(self, line):
@@ -175,7 +170,7 @@ class Desk:
 
     def save(self, path):
         path.write_text(json.dumps(dict(version=SAVE_VERSION, S=self.S, W=self.W,
-                                        field=self.field, memory=self.memory),
+                                        memory=self.memory),
                                    ensure_ascii=False), encoding="utf-8")
 
     @staticmethod
@@ -192,9 +187,14 @@ class Desk:
 
         data = read_save(path)
         desk = Desk(data["S"], data["W"])
-        desk.field = data["field"]
         desk.memory = [Move.from_json(record) for record in data["memory"]]
-        desk.report_win(desk.find_win_line())
+        for row, col, stone in desk.memory:
+            desk.field[row][col] = stone
+        for move in reversed(desk.memory):
+            line = desk.find_win_line(move)
+            if line:
+                desk.report_win(line)
+                break
         if len(desk.memory) == desk.S ** 2:
             desk.messages.append(FULL_BOARD)
         return desk
@@ -208,12 +208,15 @@ def execute(desk, command):
             desk.start()
             desk.messages.append(HELP)
         case ["s" | "l" as action, name]:
-            path = SAVE_DIR / f"{name}.json"
+            encoded = b32encode(name.encode("utf-8")).decode("ascii")
+            path = SAVE_DIR / f"{encoded}.json"
             if action == "l":
+                if not path.exists() and name in available_saves():
+                    path = path.with_name(f"{name}.json")
                 return Desk.load(path)
             desk.save(path)
         case ["l"]:
-            names = sorted(available_saves())
+            names = sorted(set(available_saves()))
             desk.messages.append("\n".join(names) or "Сохранений пока нет.")
         case [undo] if re.fullmatch(r"-\d*", undo):
             desk.undo(int(undo[1:] or "1"))
@@ -224,8 +227,7 @@ def execute(desk, command):
             return None
         case ["q"]:
             return None
-        case [coord, *stones] if (COORDINATE.fullmatch(coord) and coord[0].upper() in desk.COLUMNS
-                                 and all(stone.upper() in NEXT_STONE for stone in stones)):
+        case [coord, *stones] if COORDINATE.fullmatch(coord) and coord[0].upper() in desk.COLUMNS:
             desk.move(coord, *stones)
         case _:
             raise ValueError("Неизвестная команда. Введите ? для справки.")
@@ -238,8 +240,7 @@ def main(size=DEFAULT_SIZE, width=DEFAULT_WIDTH, restore=True):
     print(HELP)
     while True:
         desk.show()
-        if desk.messages:
-            print(*desk.messages, sep="\n")
+        print(*desk.messages, sep="\n") if desk.messages else ...
         desk.messages.clear()
         row, col, stone = desk.memory[-1]
         try:
@@ -263,8 +264,10 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Консольная игра «Гомоку»")
     parser.add_argument("-s", type=parse_size, default=DEFAULT_SIZE, help=SIZE_HELP)
-    parser.add_argument("-w", type=parse_width, default=DEFAULT_WIDTH, help=WIDTH_HELP)
+    parser.add_argument("-w", default=DEFAULT_WIDTH, help=WIDTH_HELP)
     args = parser.parse_args()
-    if args.w > args.s:
-        parser.error(WIDTH_EXCEEDS_SIZE)
-    main(args.s, args.w, restore=len(sys.argv) == 1)
+    try:
+        width = parse_width(args.w, args.s)
+    except ValueError as error:
+        parser.error(str(error))
+    main(args.s, width, restore=len(sys.argv) == 1)
