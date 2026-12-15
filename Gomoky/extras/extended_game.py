@@ -23,13 +23,15 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(description="Гомоку с компьютерным соперником")
     parser.add_argument("-s", type=gomoku.parse_size, default=gomoku.DEFAULT_SIZE, help=gomoku.SIZE_HELP)
-    parser.add_argument("-w", type=gomoku.parse_width, default=gomoku.DEFAULT_WIDTH, help=gomoku.WIDTH_HELP)
+    parser.add_argument("-w", default=gomoku.DEFAULT_WIDTH, help=gomoku.WIDTH_HELP)
     parser.add_argument("--color", action="store_true", help="включить цвет камней")
     args = parser.parse_args(argv)
-    if args.w > args.s:
-        parser.error(gomoku.WIDTH_EXCEEDS_SIZE)
+    try:
+        width = gomoku.parse_width(args.w, args.s)
+    except ValueError as error:
+        parser.error(str(error))
     gomoku.SAVE_DIR.mkdir(exist_ok=True)
-    desk = gomoku.Desk.load(size=args.s, width=args.w, restore=all(arg == "--color" for arg in argv))
+    desk = gomoku.Desk.load(size=args.s, width=width, restore=all(arg == "--color" for arg in argv))
     palette = colors.COLORS.copy()
     formatter = colors.cell_formatter(palette) if args.color else str
     print(HELP)
