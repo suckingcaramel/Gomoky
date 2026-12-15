@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from base64 import b32encode
 from contextlib import redirect_stdout, redirect_stderr
 from copy import deepcopy
 from itertools import product
@@ -136,21 +137,37 @@ class ComputerPlayerTests(unittest.TestCase):
 
 
 class WinTests(unittest.TestCase):
-    def test_full_and_last_move_search_on_every_small_position(self):
+    def test_last_move_search_on_every_small_position(self):
         desk = Desk(3, 3)
         for cells in positions_with_center_cross():
             desk.field = [list(cells[i:i + 3]) for i in (0, 3, 6)]
             wins = {tuple(Move(*divmod(i, 3), cells[i]) for i in triple)
                     for triple in WINNING_TRIPLES_3X3 if cells[triple[0]] != E and len({cells[i] for i in triple}) == 1}
-            self.assertIn(tuple(desk.find_win_line()), wins or {()}, cells)
+            found = set()
             for i, cell in enumerate(cells):
                 if cell != E:
                     last = Move(*divmod(i, 3), cell)
-                    self.assertIn(tuple(desk.find_win_line(last)),
-                                  {line for line in wins if last in line} or {()}, (cells, last))
+                    line = tuple(desk.find_win_line(last))
+                    self.assertIn(line, {win for win in wins if last in win} or {()}, (cells, last))
+                    if line:
+                        found.add(line)
+            self.assertEqual(bool(found), bool(wins))
 
 
 class DeskTests(unittest.TestCase):
+    def test_occupied_cell_precedes_stone_validation(self):
+        with self.assertRaisesRegex(ValueError, "занята"):
+            gomoku.execute(Desk(3, 3), "b2 z")
+
+    def test_cached_search_at_board_edge(self):
+        desk = Desk(5, 5)
+        for col in "ABCDE":
+            desk.move(f"{col}1", O)
+        before = gomoku.winning_run_start.cache_info().hits
+        line = desk.find_win_line(desk.memory[-1])
+        self.assertEqual(line, [Move(0, i, O) for i in range(5)])
+        self.assertGreater(gomoku.winning_run_start.cache_info().hits, before)
+
     def test_default_board_and_history(self):
         desk = Desk()
         self.assertEqual((desk.S, desk.W), (15, 5))
@@ -210,7 +227,7 @@ class DeskTests(unittest.TestCase):
         self.assertEqual(desk.messages, [])
         with patch.object(desk, "find_win_line", side_effect=AssertionError):
             desk.undo(2)
-        self.assertFalse(desk.find_win_line())
+        self.assertFalse(desk.find_win_line(desk.memory[-1]))
 
     def test_reset_and_display(self):
         desk = Desk(3, 3)
@@ -268,7 +285,7 @@ class FileTests(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)
-        self.path = self.folder / "Партия.json"
+        self.path = self.folder / f"{b32encode('Партия'.encode()).decode()}.json"
         self.desk = Desk(5, 3)
         for coord in ("a1", "a2", "a3", "e5"):
             self.desk.move(coord, "o")
@@ -281,10 +298,10 @@ class FileTests(unittest.TestCase):
         self.assertEqual(loaded.messages, ["Победа A1 A2 A3"])
         self.assertTrue(all(isinstance(m, Move) for m in loaded.memory))
         raw = json.loads(self.path.read_text(encoding="utf-8"))
-        self.assertEqual(raw, {"version": gomoku.SAVE_VERSION, "S": 5, "W": 3, "field": self.desk.field,
+        self.assertEqual(raw, {"version": gomoku.SAVE_VERSION, "S": 5, "W": 3,
                                "memory": [list(move) for move in self.desk.memory]})
         loaded.undo(2)
-        self.assertFalse(loaded.find_win_line())
+        self.assertFalse(loaded.find_win_line(loaded.memory[-1]))
 
     def test_unversioned_and_incompatible_saves_leave_position_intact(self):
         original = json.loads(self.path.read_text(encoding="utf-8"))
@@ -306,17 +323,33 @@ class FileTests(unittest.TestCase):
                 self.desk.save(self.path)
         self.assertEqual(Desk.load(self.path).memory, self.desk.memory)
 
+    def test_previous_save_format(self):
+        old = self.folder / "Старая игра.json"
+        old.write_text(json.dumps(dict(version=1, S=5, W=3, field=self.desk.field,
+                                       memory=self.desk.memory)), encoding="utf-8")
+        with patch.object(gomoku, "SAVE_DIR", self.folder):
+            self.assertIn("Старая игра", gomoku.available_saves())
+            loaded = gomoku.execute(self.desk, "l Старая игра")
+            self.assertEqual(loaded.field, self.desk.field)
+            loaded.undo()
+            gomoku.execute(loaded, "s Старая игра")
+            self.assertEqual(gomoku.execute(self.desk, "l Старая игра").memory, loaded.memory)
+            gomoku.execute(loaded, "l")
+            self.assertEqual(loaded.messages[-1].count("Старая игра"), 1)
+
     def test_save_names_are_listed_verbatim(self):
         with patch.object(gomoku, "SAVE_DIR", self.folder):
             (self.folder / "Старый.json").write_text("{}", encoding="utf-8")
             (self.folder / "Повреждённый.json").write_text("{", encoding="utf-8")
             (self.folder / "Папка.json").mkdir()
-            for name in ("Игра на двоих", "вариант.json", "ход.2"):
+            names = ("Игра на двоих", "вариант.json", "ход.2", "/:\\?", "../путь", "CON")
+            for name in names:
                 gomoku.execute(self.desk, "s " + name)
+                self.assertTrue((self.folder / f"{b32encode(name.encode()).decode()}.json").is_file())
                 self.assertEqual(gomoku.execute(self.desk, "l " + name).memory, self.desk.memory)
             gomoku.execute(self.desk, "l")
             self.assertEqual(set(self.desk.messages[-1].splitlines()),
-                             {"Партия", "Игра на двоих", "вариант.json", "ход.2"})
+                             {"Партия", *names})
 
 
 class ConsoleTests(unittest.TestCase):
@@ -379,8 +412,9 @@ class ConsoleTests(unittest.TestCase):
                 self.assertIn("Последний ход B2 X. Ход O", resumed.stdout)
                 self.assertNotIn("Ошибка:", resumed.stdout)
                 self.assertFalse(self.autosave.exists())
-                self.assertTrue((self.folder / "saves" / "a.json.json").is_file())
-        for args in (["--color"], ["-s", "4"], ["-s", "3"]):
+                filename = b32encode(b"a.json").decode() + ".json"
+                self.assertTrue((self.folder / "saves" / filename).is_file())
+        for args in (["--color"], ["-s", "4"], ["-s", "3"], ["-w", "4", "-s", "3"]):
             with self.subTest(args=args):
                 invalid = run("", *args)
                 self.assertEqual(invalid.returncode, 2)
